@@ -204,15 +204,28 @@ body{margin:0}
   function plugR(img, p){ return Math.max(3, p.r/1000*img.width); }
   function dims(img, p){ var R=plugR(img,p); return {R:R, hi:Math.max(2,Math.round(R*0.7)), hm:Math.round(R*1.3), P:Math.round(R*2.2)}; }
   function inside(img, x, y, m){ return x>=m && y>=m && x<img.width-m-1 && y<img.height-m-1; }
-  // Beim Einrichten: dunkelste Stelle nahe dem Tippen suchen und Aussehen (Vorlage) merken
+  // Mittlere Helligkeit und Anteil dunkler Pixel in einer Kreisscheibe (Radius Rd) um x,y
+  function discStats(img, x, y, Rd, thr){
+    var W=img.width, L=img._L, r2=Rd*Rd, s=0, n=0, dk=0;
+    for(var yy=-Rd;yy<=Rd;yy++){
+      var base=(y+yy)*W+x;
+      for(var xx=-Rd;xx<=Rd;xx++){
+        if(xx*xx+yy*yy<=r2){ var v=L[base+xx]; s+=v; n++; if(v<=thr) dk++; }
+      }
+    }
+    return {mean:s/n, frac:dk/n};
+  }
+  // Beim Einrichten: Stopfen nahe dem Tippen suchen (dunkelste ganze Scheibe) und sein Aussehen (Vorlage) merken
   function learnPoint(img, pt, p){
     prep(img);
-    var W=img.width, H=img.height, D=dims(img,p), rad=Math.round(0.03*W);
+    var W=img.width, H=img.height, D=dims(img,p);
+    var Rd=Math.max(3,Math.round(D.R*0.85)), rad=Math.round(Math.max(D.R*0.6, 0.012*W));
     var cx=Math.round(pt.x*W), cy=Math.round(pt.y*H), best=null;
     for(var y=cy-rad;y<=cy+rad;y++) for(var x=cx-rad;x<=cx+rad;x++){
+      var dd=Math.sqrt((x-cx)*(x-cx)+(y-cy)*(y-cy)); if(dd>rad) continue;
       if(!inside(img,x,y,D.P+1)) continue;
-      var m=bm(img._IL,W,x,y,D.hi);
-      if(!best || m<best.m) best={m:m,x:x,y:y};
+      var m=discStats(img,x,y,Rd,0).mean, sc=m+0.5*dd;
+      if(!best || sc<best.sc) best={sc:sc,m:m,x:x,y:y};
     }
     if(!best) return null;
     var cL=best.m, cC=bm(img._IC,W,best.x,best.y,D.hi);
@@ -222,9 +235,9 @@ body{margin:0}
     if(ringL < cL*1.5+10) return null; // hier ist nichts Dunkles mit hellerer Umgebung
     var T=[];
     for(var py=-D.P;py<=D.P;py++) for(var px=-D.P;px<=D.P;px++) T.push(Math.round(img._L[(best.y+py)*W+best.x+px]));
-    return {x:best.x/W, y:best.y/H, cL:cL, cC:cC, hi:D.hi, P:D.P, T:T};
+    return {x:best.x/W, y:best.y/H, cL:cL, cC:cC, hi:D.hi, Rd:Rd, P:D.P, T:T};
   }
-  // Beim Prüfen: Vorlage im Suchbereich wiederfinden. Muss ähnlich aussehen UND ähnlich dunkel/neutral sein.
+  // Beim Prüfen: Vorlage im Suchbereich wiederfinden. Muss ähnlich aussehen UND die ganze Stopfenfläche muss dunkel sein.
   function findPlug(img, lr, tolPx){
     prep(img);
     var W=img.width, H=img.height, P=lr.P, T=lr.T, n=T.length, tm=0, i;
@@ -232,13 +245,15 @@ body{margin:0}
     var tn=0; for(i=0;i<n;i++){ var dv=T[i]-tm; tn+=dv*dv; } tn=Math.sqrt(tn);
     if(tn<=0) return null;
     var cx=Math.round(lr.x*W), cy=Math.round(lr.y*H), step=Math.max(1,Math.round(W/600)), best=null;
-    var lumMax=lr.cL*1.8+15, chMax=lr.cC+7, L=img._L;
+    var lumMax=lr.cL*1.8+15, chMax=lr.cC+7, discMax=lr.cL*1.5+12, thrD=lr.cL*1.6+15, L=img._L;
     var x0=cx-Math.round(tolPx), x1=cx+Math.round(tolPx), y0=cy-Math.round(tolPx), y1=cy+Math.round(tolPx);
     for(var y=y0;y<=y1;y+=step) for(var x=x0;x<=x1;x+=step){
       var ddx=x-cx, ddy=y-cy; if(ddx*ddx+ddy*ddy>tolPx*tolPx) continue;
       if(!inside(img,x,y,P+1)) continue;
       if(bm(img._IL,W,x,y,lr.hi)>lumMax) continue;
       if(bm(img._IC,W,x,y,lr.hi)>chMax) continue;
+      var ds=discStats(img,x,y,lr.Rd,thrD);
+      if(ds.mean>discMax || ds.frac<0.75) continue;   // ganze Scheibe muss dunkel sein, sonst ist es nur ein dunkler Rand
       var sa=0, saa=0, sab=0, k=0;
       for(var py=-P;py<=P;py++){
         var base=(y+py)*W+x;
@@ -339,7 +354,7 @@ function thumb(canvas){
   function banner(cls, txt){ var b=$('banner'); b.className=cls; b.textContent=txt; }
   async function startLive(){
     var name = $('profSel').value, p = store.profiles[name];
-    if(!p || p.v!==6 || !p.learned || !p.thumb){ $('homeErr').textContent='Bitte zuerst einen Blech-Typ einrichten.'; return; }
+    if(!p || p.v!==7 || !p.learned || !p.thumb){ $('homeErr').textContent='Bitte zuerst einen Blech-Typ einrichten.'; return; }
     $('homeErr').textContent='';
     unlockAudio();
     var r = await startCam(); if(r!==true){ $('homeErr').textContent=r; return; }
@@ -440,8 +455,8 @@ function redrawSetup(){
     var r = await startCam(); if(r!==true){ $('homeErr').textContent=r; return; }
     curName = name||'';
     var base = name && store.profiles[name];
-    cur = base ? JSON.parse(JSON.stringify(base)) : {pts:[], r:7, zone:60, aspect:0, v:6};
-    if(!base || base.v!==6 || !base.learned){ cur.r=7; cur.zone=60; cur.pts=[]; cur.learned=null; cur.v=6; }
+    cur = base ? JSON.parse(JSON.stringify(base)) : {pts:[], r:7, zone:60, aspect:0, v:7};
+    if(!base || base.v!==7 || !base.learned){ cur.r=7; cur.zone=60; cur.pts=[]; cur.learned=null; cur.v=7; }
     $('profName').value = curName;
     setupImg = null; zoom=1; vx=0; vy=0;
     syncSliders(); $('btnShot').textContent='📷 Foto aufnehmen (Blech mit allen Stopfen)'; redrawSetup(); show('setup');
@@ -518,7 +533,7 @@ function redrawSetup(){
     if(!setupImg){ $('setupInfo').textContent='Bitte zuerst ein Foto machen.'; return; }
     var bad = (cur.learned||[]).filter(function(v){ return v===null; }).length;
     if(bad){ $('setupInfo').textContent=bad+' Punkt(e) sind rot: dort wurde kein Stopfen erkannt. Genauer antippen oder die Stopfengröße anpassen.'; return; }
-    cur.v=6; cur.thumb=thumb(setupImg.canvas);
+    cur.v=7; cur.thumb=thumb(setupImg.canvas);
     if(curName && curName!==n) delete store.profiles[curName];
     store.profiles[n]=cur; store.last=n; saveStore();
     setupImg=null; clearInterval(setupTimer); stopCam(); fillSelect(); show('home');
