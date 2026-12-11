@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stopfen-Prüfung Live</title>
+<style>
+  /* Layout: eine Spalte, große Tasten für Handschuh- und Werkstatt-Nutzung; Ergebnis als Vollflächen-Banner */
+  :root{
+    --bg:#f3f4f6; --panel:#ffffff; --fg:#14181f; --muted:#5a6472; --line:#cfd5de;
+    --accent:#1f5fd6; --accent-fg:#ffffff; --ok:#17803a; --bad:#c62828; --bad-2:#7a1212; --sec:#e3e7ee;
+    --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#101317; --panel:#1a1f26; --fg:#f1f3f6; --muted:#a3adba; --line:#364050;
+      --accent:#4a86f0; --accent-fg:#ffffff; --ok:#1f9d4a; --bad:#d32f2f; --bad-2:#6e0f0f; --sec:#2a313c;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#101317; --panel:#1a1f26; --fg:#f1f3f6; --muted:#a3adba; --line:#364050;
+    --accent:#4a86f0; --accent-fg:#ffffff; --ok:#1f9d4a; --bad:#d32f2f; --bad-2:#6e0f0f; --sec:#2a313c;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{
+    background:var(--bg); color:var(--fg); font-family:var(--font); font-size:17px; line-height:1.4;
+    padding-block:12px 28px;
+    padding-left:max(16px, env(safe-area-inset-left, 0px));
+    padding-right:max(16px, env(safe-area-inset-right, 0px));
+    -webkit-user-select:none; user-select:none;
+  }
+  main{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+  h1{font-size:24px;margin:6px 0 2px;text-wrap:balance}
+  .screen{display:none;flex-direction:column;gap:10px;min-width:0}
+  .screen.on{display:flex}
+  .btn,button{
+    display:block;width:100%;text-align:center;font:inherit;font-weight:700;font-size:19px;
+    padding:16px 14px;border-radius:12px;border:0;background:var(--accent);color:var(--accent-fg);cursor:pointer;
+  }
+  .btn.ok{background:var(--ok)} .btn.sec,button.sec{background:var(--sec);color:var(--fg)} .btn.bad,button.bad{background:var(--bad)}
+  .btn:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  select,input[type=text]{
+    font:inherit;width:100%;padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--fg);
+    -webkit-user-select:text;user-select:text;
+  }
+  label.lbl{display:block;font-size:15px;color:var(--muted);margin-top:6px}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  canvas{width:100%;height:auto;display:block;border-radius:10px;background:#000;touch-action:none;max-width:100%}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row>*{flex:1 1 140px;min-width:0}
+  .hint{color:var(--muted);font-size:15px;margin:2px 0}
+  .err{color:var(--bad);font-size:16px;min-height:1em}
+  #banner{padding:26px 10px;border-radius:14px;text-align:center;font-weight:800;font-size:34px;line-height:1.15;text-wrap:balance}
+  #banner.ok{background:var(--ok);color:#fff}
+  #banner.err{background:var(--bad);color:#fff;animation:blink .55s infinite alternate}
+  @keyframes blink{from{background:var(--bad)}to{background:var(--bad-2)}}
+  @media (prefers-reduced-motion: reduce){#banner.err{animation:none}}
+  #stats{display:flex;justify-content:space-around;font-size:20px;font-variant-numeric:tabular-nums}
+  .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);opacity:0}
+body{margin:0}
+</style>
+</head>
+<body>
+<main>
+  <!-- STARTSEITE -->
+  <section id="home" class="screen on">
+    <h1>Stopfen-Prüfung</h1>
+    <label class="lbl" for="profSel">Blech-Typ</label>
+    <select id="profSel"></select>
+    <button class="ok btn" id="btnCheck" style="background:var(--ok)">▶ Dauerprüfung starten</button>
+    <button id="btnNew">+ Neuer Blech-Typ einrichten</button>
+    <div class="row">
+      <button class="sec" id="btnEdit">Blech-Typ ändern</button>
+      <button class="sec" id="btnDel">Blech-Typ löschen</button>
+    </div>
+    <p class="hint">Ablauf: Einmal ein Blech mit allen Stopfen aufnehmen und die Stopfen antippen. Danach läuft die Kamera dauerhaft: Blech hinlegen, die Seite prüft von selbst und zeigt grün oder rot. Blech wegnehmen, nächstes hinlegen.</p>
+    <p class="hint">Die Seite sucht an jeder markierten Stelle einen runden, rein schwarzen Stopfen. Er darf im Suchbereich etwas verrutscht liegen. Ein leeres Loch, in dem man den Boden sieht, zählt nicht. Das Handy muss fest montiert sein und darf nach dem Einrichten nicht mehr verrutschen. Blech immer an den Anschlag schieben.</p>
+    <div class="err" id="homeErr" role="status"></div>
+  </section>
+
+  <!-- EINRICHTEN -->
+  <section id="setup" class="screen">
+    <h1>Einrichten</h1>
+    <label class="lbl" for="profName">Name</label>
+    <input type="text" id="profName" placeholder="z. B. Trittblech links">
+    <button id="btnShot">📷 Foto aufnehmen (Blech mit allen Stopfen)</button>
+    <canvas id="setupCanvas" width="960" height="540"></canvas>
+    <div class="row">
+      <button class="sec" id="btnZoomIn">＋ Zoom</button>
+      <button class="sec" id="btnZoomOut">－ Zoom</button>
+      <button class="sec" id="btnUndo">↶ Zurück</button>
+      <button class="sec" id="btnClear">Alle weg</button>
+    </div>
+    <p class="hint" id="setupInfo">Erst das Foto aufnehmen. Dann jeden Stopfen mitten antippen. Mit zwei Fingern zoomen, mit einem Finger verschieben. Grüner Kreis = erkannt.</p>
+    <label class="lbl" for="rRange">Ungefähre Stopfengröße im Foto (Radius, nur grob; der Kreis sitzt etwas größer um den Stopfen): <b id="rVal"></b></label>
+    <input type="range" id="rRange" min="4" max="20" step="1">
+    <label class="lbl" for="oRange">Suchbereich: so weit darf der Stopfen vom angetippten Punkt entfernt liegen: <b id="oVal"></b></label>
+    <input type="range" id="oRange" min="10" max="200" step="5">
+    <div class="row">
+      <button class="ok btn" id="btnSave" style="background:var(--ok)">💾 Speichern</button>
+      <button class="sec" id="btnBack1">Abbrechen</button>
+    </div>
+  </section>
+
+  <!-- ERGEBNIS -->
+  <section id="result" class="screen">
+    <div id="banner" role="status" aria-live="assertive"></div>
+    <canvas id="resultCanvas" width="960" height="540"></canvas>
+    <div id="stats"><span>✔ <b id="cOk">0</b></span><span>✖ <b id="cErr">0</b></span></div>
+    <div class="row">
+      <button class="sec" id="btnMute">🔇 Ton aus</button>
+      <button class="sec" id="btnDone">Beenden</button>
+    </div>
+    <div class="err" id="resErr" role="status"></div>
+  </section>
+</main>
+
+<video id="vid" playsinline muted style="display:none"></video>
+
+<script>
+(function(){
+  var $ = function(id){return document.getElementById(id)};
+  var MAXD = 1600;
+  var store = {profiles:{}, last:''};
+  try{ var raw = localStorage.getItem('stopfenPruefungFoto'); if(raw){ var o = JSON.parse(raw); if(o && o.profiles) store = o; } }catch(e){}
+  function saveStore(){ try{ localStorage.setItem('stopfenPruefungFoto', JSON.stringify(store)); }catch(e){} }
+
+  function show(id){
+    ['home','setup','result'].forEach(function(s){ $(s).classList.toggle('on', s===id); });
+    window.scrollTo(0,0);
+  }
+
+  /* ---------- Ton ---------- */
+  var actx = null, alarmTimer = null, alarmStop = null;
+  function unlockAudio(){
+    try{
+      if(!actx){ actx = new (window.AudioContext||window.webkitAudioContext)(); }
+      if(actx.state==='suspended') actx.resume();
+    }catch(e){}
+  }
+  function tone(freq, dur, vol, type){
+    if(!actx) return;
+    try{
+      var o=actx.createOscillator(), g=actx.createGain();
+      o.type=type||'square'; o.frequency.value=freq; g.gain.value=vol;
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime+dur);
+    }catch(e){}
+  }
+  function alarmOn(){
+    alarmOff();
+    var n=0;
+    function once(){ tone(880,0.35,0.6,'square'); try{ if(navigator.vibrate) navigator.vibrate(300); }catch(e){} n++; if(n>28) alarmOff(); }
+    once(); alarmTimer = setInterval(once, 700);
+  }
+  function alarmOff(){ if(alarmTimer){ clearInterval(alarmTimer); alarmTimer=null; } }
+  ['btnCheck','btnNew','btnEdit'].forEach(function(id){
+    $(id).addEventListener('pointerdown', unlockAudio);
+    $(id).addEventListener('click', unlockAudio);
+  });
+
+  /* ---------- Bild laden ---------- */
+  async function loadPhoto(file){
+    var bmp = null, w, h;
+    try{ bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); w = bmp.width; h = bmp.height; }catch(e){ bmp = null; }
+    if(!bmp){
+      bmp = await new Promise(function(res, rej){
+        var im = new Image(); var u = URL.createObjectURL(file);
+        im.onload = function(){ res(im); }; im.onerror = function(){ rej(new Error('Bild konnte nicht gelesen werden')); }; im.src = u;
+      });
+      w = bmp.naturalWidth; h = bmp.naturalHeight;
+    }
+    var s = Math.min(1, MAXD/Math.max(w,h));
+    var c = document.createElement('canvas'); c.width = Math.round(w*s); c.height = Math.round(h*s);
+    var cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0, c.width, c.height);
+    if(bmp.close) try{ bmp.close(); }catch(e){}
+    return {canvas:c, data:cx.getImageData(0,0,c.width,c.height)};
+  }
+
+  /* ---------- Erkennung: gelernte Stopfen-Vorlage (Aussehen im eigenen Licht) wiederfinden ---------- */
+  var NEED = 0.6;
+  function prep(img){
+    if(img._IL) return;
+    var W=img.width, H=img.height, d=img.data, n=W*H;
+    var L=new Float32Array(n), IL=new Float64Array((W+1)*(H+1)), IC=new Float64Array((W+1)*(H+1));
+    for(var y=0;y<H;y++){
+      var rl=0, rc=0;
+      for(var x=0;x<W;x++){
+        var i=y*W+x, j=i*4, r=d[j], g=d[j+1], b=d[j+2];
+        var l=0.299*r+0.587*g+0.114*b;
+        var mx=r>g?(r>b?r:b):(g>b?g:b), mn=r<g?(r<b?r:b):(g<b?g:b);
+        L[i]=l; rl+=l; rc+=(mx-mn);
+        IL[(y+1)*(W+1)+x+1]=IL[y*(W+1)+x+1]+rl;
+        IC[(y+1)*(W+1)+x+1]=IC[y*(W+1)+x+1]+rc;
+      }
+    }
+    img._L=L; img._IL=IL; img._IC=IC;
+  }
+  function bm(I, W, cx, cy, h){
+    var x0=cx-h, x1=cx+h+1, y0=cy-h, y1=cy+h+1;
+    return (I[y1*(W+1)+x1]-I[y0*(W+1)+x1]-I[y1*(W+1)+x0]+I[y0*(W+1)+x0])/((x1-x0)*(y1-y0));
+  }
+  function plugR(img, p){ return Math.max(3, p.r/1000*img.width); }
+  function dims(img, p){ var R=plugR(img,p); return {R:R, hi:Math.max(2,Math.round(R*0.7)), hm:Math.round(R*1.3), P:Math.round(R*2.2)}; }
+  function inside(img, x, y, m){ return x>=m && y>=m && x<img.width-m-1 && y<img.height-m-1; }
+  // Beim Einrichten: dunkelste Stelle nahe dem Tippen suchen und Aussehen (Vorlage) merken
+  function learnPoint(img, pt, p){
+    prep(img);
+    var W=img.width, H=img.height, D=dims(img,p), rad=Math.round(0.03*W);
+    var cx=Math.round(pt.x*W), cy=Math.round(pt.y*H), best=null;
+    for(var y=cy-rad;y<=cy+rad;y++) for(var x=cx-rad;x<=cx+rad;x++){
+      if(!inside(img,x,y,D.P+1)) continue;
+      var m=bm(img._IL,W,x,y,D.hi);
+      if(!best || m<best.m) best={m:m,x:x,y:y};
+    }
+    if(!best) return null;
+    var cL=best.m, cC=bm(img._IC,W,best.x,best.y,D.hi);
+    var big=bm(img._IL,W,best.x,best.y,D.P), mid=bm(img._IL,W,best.x,best.y,D.hm);
+    var nb=(2*D.P+1)*(2*D.P+1), nm=(2*D.hm+1)*(2*D.hm+1);
+    var ringL=(big*nb-mid*nm)/(nb-nm);
+    if(ringL < cL*1.5+10) return null; // hier ist nichts Dunkles mit hellerer Umgebung
+    var T=[];
+    for(var py=-D.P;py<=D.P;py++) for(var px=-D.P;px<=D.P;px++) T.push(Math.round(img._L[(best.y+py)*W+best.x+px]));
+    return {x:best.x/W, y:best.y/H, cL:cL, cC:cC, hi:D.hi, P:D.P, T:T};
+  }
+  // Beim Prüfen: Vorlage im Suchbereich wiederfinden. Muss ähnlich aussehen UND ähnlich dunkel/neutral sein.
+  function findPlug(img, lr, tolPx){
+    prep(img);
+    var W=img.width, H=img.height, P=lr.P, T=lr.T, n=T.length, tm=0, i;
+    for(i=0;i<n;i++) tm+=T[i]; tm/=n;
+    var tn=0; for(i=0;i<n;i++){ var dv=T[i]-tm; tn+=dv*dv; } tn=Math.sqrt(tn);
+    if(tn<=0) return null;
+    var cx=Math.round(lr.x*W), cy=Math.round(lr.y*H), step=Math.max(1,Math.round(W/600)), best=null;
+    var lumMax=lr.cL*1.8+15, chMax=lr.cC+7, L=img._L;
+    var x0=cx-Math.round(tolPx), x1=cx+Math.round(tolPx), y0=cy-Math.round(tolPx), y1=cy+Math.round(tolPx);
+    for(var y=y0;y<=y1;y+=step) for(var x=x0;x<=x1;x+=step){
+      var ddx=x-cx, ddy=y-cy; if(ddx*ddx+ddy*ddy>tolPx*tolPx) continue;
+      if(!inside(img,x,y,P+1)) continue;
+      if(bm(img._IL,W,x,y,lr.hi)>lumMax) continue;
+      if(bm(img._IC,W,x,y,lr.hi)>chMax) continue;
+      var sa=0, saa=0, sab=0, k=0;
+      for(var py=-P;py<=P;py++){
+        var base=(y+py)*W+x;
+        for(var px=-P;px<=P;px++){ var v=L[base+px]; sa+=v; saa+=v*v; sab+=v*T[k++]; }
+      }
+      var den=Math.sqrt(saa-sa*sa/n); if(den<=0) continue;
+      var s=(sab-tm*sa)/(den*tn);
+      if(s>=NEED && (!best || s>best.score)) best={x:x,y:y,score:s};
+    }
+    return best;
+  }
+  function checkPoints(img, p){
+    var tol=(p.zone||60)/1000*img.width;
+    return (p.learned||[]).map(function(lr){ return lr ? findPlug(img, lr, tol) : null; });
+  }
+  
+function thumb(canvas){
+    var c=document.createElement('canvas'); c.width=48; c.height=64;
+    var x=c.getContext('2d'); x.drawImage(canvas,0,0,48,64);
+    var d=x.getImageData(0,0,48,64).data, o=[];
+    for(var i=0;i<d.length;i+=4) o.push(Math.round(0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]));
+    return o;
+  }
+  // Ähnlichkeit zweier Fotos (1 = gleich), mit kleinem Spielraum für Verschiebung
+  function similarity(a, b){
+    var best=-1, W=48, H=64, sh=4;
+    for(var dy=-sh;dy<=sh;dy++) for(var dx=-sh;dx<=sh;dx++){
+      var n=0, sa=0, sb=0, saa=0, sbb=0, sab=0;
+      for(var y=Math.max(0,dy); y<H+Math.min(0,dy); y++) for(var x=Math.max(0,dx); x<W+Math.min(0,dx); x++){
+        var va=a[y*W+x], vb=b[(y-dy)*W+(x-dx)];
+        n++; sa+=va; sb+=vb; saa+=va*va; sbb+=vb*vb; sab+=va*vb;
+      }
+      var cov=sab-sa*sb/n, den=Math.sqrt((saa-sa*sa/n)*(sbb-sb*sb/n));
+      if(den>0 && cov/den>best) best=cov/den;
+    }
+    return best;
+  }
+  function ring(ctx, x, y, r, color, w, dash){
+    ctx.strokeStyle=color; ctx.lineWidth=w; ctx.setLineDash(dash||[]);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  // Ergebnis-Foto zeichnen: grün = Stopfen gefunden, rot gestrichelt = hier fehlt einer
+  function drawCheck(ctx, img, p){
+    var res=checkPoints(img,p), R=plugR(img,p), tol=(p.zone||60)/1000*img.width, lw=Math.max(3,img.width/300), n=0;
+    res.forEach(function(f,k){
+      var lr=p.learned[k];
+      if(f){ n++; ring(ctx,f.x,f.y,R*1.25,'#00e676',lw); }
+      else if(lr) ring(ctx,lr.x*img.width,lr.y*img.height,Math.max(tol,R*2),'#ff1744',lw*1.5,[lw*4,lw*3]);
+    });
+    return {count:n, total:p.pts.length};
+  }
+
+  
+/* ---------- Startseite ---------- */
+  function fillSelect(){
+    var sel = $('profSel'); sel.innerHTML='';
+    var names = Object.keys(store.profiles);
+    if(!names.length){ var o=document.createElement('option'); o.value=''; o.textContent='(noch keiner eingerichtet)'; sel.appendChild(o); }
+    names.forEach(function(n){ var o=document.createElement('option'); o.value=n; o.textContent=n+'  ('+store.profiles[n].pts.length+' Stopfen)'; sel.appendChild(o); });
+    if(store.last && store.profiles[store.last]) sel.value = store.last;
+  }
+  $('profSel').addEventListener('change', function(){ if(this.value){ store.last=this.value; saveStore(); } });
+  $('btnDel').onclick = function(){
+    var n=$('profSel').value; if(!n) return;
+    if($('btnDel').dataset.arm===n){
+      delete store.profiles[n]; if(store.last===n) store.last=''; saveStore(); fillSelect();
+      $('btnDel').textContent='Blech-Typ löschen'; $('btnDel').dataset.arm='';
+    } else {
+      $('btnDel').dataset.arm=n; $('btnDel').textContent='Nochmal tippen: „'+n+'“ löschen';
+      setTimeout(function(){ $('btnDel').dataset.arm=''; $('btnDel').textContent='Blech-Typ löschen'; }, 4000);
+    }
+  };
+
+  /* ---------- Kamera ---------- */
+  var vid = $('vid'), stream = null, wakeLock = null, camW = 960, camH = 540;
+  async function startCam(){
+    if(stream) return true;
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      return 'Kamera nicht verfügbar. Die Seite muss über eine https-Adresse geöffnet werden.';
+    }
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+      vid.srcObject = stream; await vid.play();
+      await new Promise(function(r){ if(vid.videoWidth) r(); else vid.onloadedmetadata=r; });
+      var sc0 = Math.min(1, 1280/Math.max(vid.videoWidth, vid.videoHeight));
+      camW = Math.round(vid.videoWidth*sc0); camH = Math.round(vid.videoHeight*sc0);
+      try{ wakeLock = await navigator.wakeLock.request('screen'); }catch(e){}
+      return true;
+    }catch(e){ return 'Kamera-Zugriff nicht möglich: '+(e && e.message || e)+'. Bitte Kamera erlauben.'; }
+  }
+  function stopCam(){
+    if(stream){ stream.getTracks().forEach(function(t){ t.stop(); }); stream=null; }
+    if(wakeLock){ try{ wakeLock.release(); }catch(e){} wakeLock=null; }
+  }
+
+  /* ---------- Dauerprüfung ---------- */
+  var nOk=0, nErr=0, liveTimer=null, L=null;
+  function banner(cls, txt){ var b=$('banner'); b.className=cls; b.textContent=txt; }
+  async function startLive(){
+    var name = $('profSel').value, p = store.profiles[name];
+    if(!p || p.v!==6 || !p.learned || !p.thumb){ $('homeErr').textContent='Bitte zuerst einen Blech-Typ einrichten.'; return; }
+    $('homeErr').textContent='';
+    unlockAudio();
+    var r = await startCam(); if(r!==true){ $('homeErr').textContent=r; return; }
+    nOk=0; nErr=0; $('cOk').textContent=0; $('cErr').textContent=0; $('resErr').textContent='';
+    L = {p:p, state:'empty', stable:0, gone:0, lost:0, prev:null};
+    banner('wait','Bitte Blech hinschieben');
+    var rc=$('resultCanvas'); rc.width=camW; rc.height=camH;
+    show('result'); clearInterval(liveTimer); liveTimer=setInterval(liveTick, 250);
+  }
+  function liveTick(){
+    if(!stream || !L) return;
+    var rc=$('resultCanvas'), ctx=rc.getContext('2d');
+    var th=thumb(vid), sim=similarity(L.p.thumb, th), motion=0;
+    if(L.prev){ for(var i=0;i<th.length;i++) motion+=Math.abs(th[i]-L.prev[i]); motion/=th.length; }
+    L.prev=th;
+    if(L.state==='empty'){
+      if(rc.width!==camW || rc.height!==camH){ rc.width=camW; rc.height=camH; }
+      ctx.drawImage(vid,0,0,camW,camH);
+      if(sim>=0.65 && motion<5){ L.stable++; L.lost=0; }
+      else if(sim>=0.65){ L.stable=0; }
+      else { L.stable=0; L.lost = sim>=0.45 ? L.lost+1 : 0; }
+      if(L.stable>=1 && L.stable<4) banner('wait','Prüfe …');
+      else if(L.lost>=8) banner('wait','Blech bitte am Anschlag ausrichten');
+      else if(L.stable===0 && L.lost<8) banner('wait','Bitte Blech hinschieben');
+      if(L.stable>=4){ evaluate(rc, ctx); L.state='shown'; L.gone=0; }
+    } else {
+      if(sim<0.45){ L.gone++; } else { L.gone=0; }
+      if(L.gone>=3){ alarmOff(); L.state='empty'; L.stable=0; L.lost=0; banner('wait','Bitte Blech hinschieben'); $('resErr').textContent=''; }
+    }
+  }
+  function evaluate(rc, ctx){
+    var img = ctx.getImageData(0,0,rc.width,rc.height);
+    var res = drawCheck(ctx, img, L.p);
+    var total=res.total, found=res.count, missing=Math.max(0,total-found);
+    if(missing===0){
+      banner('ok','✔ ALLE '+total+' DRIN'); nOk++; tone(1320,0.15,0.3,'sine');
+    } else {
+      banner('err','✖ FEHLER: '+missing+' von '+total+' Stopfen fehlen'); nErr++; alarmOn();
+    }
+    $('cOk').textContent=nOk; $('cErr').textContent=nErr;
+  }
+  function stopLive(){ clearInterval(liveTimer); liveTimer=null; alarmOff(); L=null; stopCam(); show('home'); }
+  $('btnCheck').onclick = startLive;
+  $('btnMute').onclick = alarmOff;
+  $('btnDone').onclick = stopLive;
+
+  /* ---------- Einrichten ---------- */
+  var sc = $('setupCanvas'), sctx = sc.getContext('2d');
+  var cur = null, curName = '', setupImg = null, zoom = 1, vx = 0, vy = 0;
+  function sizes(){ return setupImg ? {W:setupImg.canvas.width, H:setupImg.canvas.height} : {W:sc.width, H:sc.height}; }
+  function clampView(){
+    var s=sizes(), vw=s.W/zoom, vh=s.H/zoom;
+    vx=Math.max(0,Math.min(s.W-vw,vx)); vy=Math.max(0,Math.min(s.H-vh,vy));
+  }
+  function drawSetupMarks(ctx, img, p, z){
+    var R=plugR(img,p), lw=Math.max(3,img.width/300)/z, n=0;
+    p.learned = [];
+    p.pts.forEach(function(pt){
+      var lr=learnPoint(img,pt,p);
+      p.learned.push(lr);
+      if(lr){ n++; ring(ctx,lr.x*img.width,lr.y*img.height,R*1.25,'#00e676',lw); }
+      else ring(ctx,pt.x*img.width,pt.y*img.height,R*2,'#ff1744',lw*1.5,[lw*4,lw*3]);
+    });
+    return {count:n, total:p.pts.length};
+  }
+  
+function redrawSetup(){
+    var s = sizes();
+    if(setupImg){
+      if(sc.width!==s.W || sc.height!==s.H){ sc.width=s.W; sc.height=s.H; }
+      clampView();
+      sctx.setTransform(1,0,0,1,0,0); sctx.clearRect(0,0,s.W,s.H);
+      sctx.setTransform(zoom,0,0,zoom,-vx*zoom,-vy*zoom);
+      sctx.drawImage(setupImg.canvas,0,0);
+      var rs = drawSetupMarks(sctx, setupImg.data, cur, zoom);
+      $('setupInfo').textContent = 'Markiert: '+rs.total+' · als Stopfen erkannt: '+rs.count+(rs.total>0 && rs.count===rs.total ? ' ✔' : (rs.total>0 ? ' (nicht erkannte Punkte rot: genauer antippen oder Größe ändern)' : ''));
+      sctx.setTransform(1,0,0,1,0,0);
+    } else if(stream){
+      if(sc.width!==camW || sc.height!==camH){ sc.width=camW; sc.height=camH; }
+      sctx.setTransform(1,0,0,1,0,0); sctx.drawImage(vid,0,0,camW,camH);
+    } else {
+      sctx.setTransform(1,0,0,1,0,0); sctx.fillStyle='#222'; sctx.fillRect(0,0,sc.width,sc.height);
+    }
+  }
+  function zoomAt(fx, fy, nz){
+    var s=sizes();
+    nz = Math.max(1, Math.min(8, nz));
+    var ix = vx + fx*s.W/zoom, iy = vy + fy*s.H/zoom;
+    zoom = nz; vx = ix - fx*s.W/zoom; vy = iy - fy*s.H/zoom;
+    redrawSetup();
+  }
+  function syncSliders(){
+    $('rRange').value=cur.r; $('oRange').value=cur.zone;
+    $('rVal').textContent=cur.r; $('oVal').textContent=cur.zone;
+  }
+  var setupTimer=null;
+  async function openSetup(name){
+    var r = await startCam(); if(r!==true){ $('homeErr').textContent=r; return; }
+    curName = name||'';
+    var base = name && store.profiles[name];
+    cur = base ? JSON.parse(JSON.stringify(base)) : {pts:[], r:7, zone:60, aspect:0, v:6};
+    if(!base || base.v!==6 || !base.learned){ cur.r=7; cur.zone=60; cur.pts=[]; cur.learned=null; cur.v=6; }
+    $('profName').value = curName;
+    setupImg = null; zoom=1; vx=0; vy=0;
+    syncSliders(); $('btnShot').textContent='📷 Foto aufnehmen (Blech mit allen Stopfen)'; redrawSetup(); show('setup');
+    clearInterval(setupTimer); setupTimer=setInterval(function(){ if(!setupImg && $('setup').classList.contains('on')) redrawSetup(); }, 100);
+    $('setupInfo').textContent = 'Handy fest montieren, Blech mit allen Stopfen an den Anschlag legen, dann „Foto aufnehmen“. Danach jeden Stopfen mitten antippen. Mit zwei Fingern zoomen. Grüner Kreis = erkannt.';
+  }
+  $('btnNew').onclick = function(){ openSetup(''); };
+  $('btnEdit').onclick = function(){ var n=$('profSel').value; if(!n){ $('homeErr').textContent='Bitte zuerst „Neuer Blech-Typ“ wählen.'; return; } openSetup(n); };
+  $('btnShot').onclick = function(){
+    if(setupImg){ setupImg=null; cur.pts=[]; cur.learned=null; zoom=1; vx=0; vy=0; $('btnShot').textContent='📷 Foto aufnehmen (Blech mit allen Stopfen)'; $('setupInfo').textContent='Wieder live. Blech hinlegen und Foto aufnehmen.'; redrawSetup(); return; }
+    var c=document.createElement('canvas'); c.width=camW; c.height=camH;
+    var cx=c.getContext('2d'); cx.drawImage(vid,0,0,camW,camH);
+    setupImg={canvas:c, data:cx.getImageData(0,0,camW,camH)};
+    cur.pts=[]; cur.aspect=camW/camH; zoom=1; vx=0; vy=0;
+    $('btnShot').textContent='↺ Neues Foto aufnehmen';
+    redrawSetup(); $('setupInfo').textContent='Jetzt jeden Stopfen mitten antippen.';
+  };
+
+  var ptrs = {}, startPt = null, moved = false, pinchD = 0;
+  function ptrCount(){ return Object.keys(ptrs).length; }
+  function pinchDist(){ var k=Object.keys(ptrs); var a=ptrs[k[0]], b=ptrs[k[1]]; return Math.hypot(a.x-b.x, a.y-b.y); }
+  sc.addEventListener('pointerdown', function(ev){
+    if(!setupImg) return;
+    try{ sc.setPointerCapture(ev.pointerId); }catch(e){}
+    ptrs[ev.pointerId] = {x:ev.clientX, y:ev.clientY};
+    if(ptrCount()===1){ startPt = {x:ev.clientX, y:ev.clientY}; moved = false; }
+    if(ptrCount()===2){ pinchD = pinchDist(); moved = true; }
+  });
+  sc.addEventListener('pointermove', function(ev){
+    if(!setupImg || !ptrs[ev.pointerId]) return;
+    var s = sizes(), b = sc.getBoundingClientRect(), prev = ptrs[ev.pointerId];
+    if(ptrCount()===1){
+      if(Math.hypot(ev.clientX-startPt.x, ev.clientY-startPt.y) > 8) moved = true;
+      if(moved && zoom>1){
+        vx -= (ev.clientX-prev.x)/b.width*(s.W/zoom);
+        vy -= (ev.clientY-prev.y)/b.height*(s.H/zoom);
+        redrawSetup();
+      }
+      ptrs[ev.pointerId] = {x:ev.clientX, y:ev.clientY};
+    } else if(ptrCount()>=2){
+      ptrs[ev.pointerId] = {x:ev.clientX, y:ev.clientY};
+      var k = Object.keys(ptrs), a = ptrs[k[0]], c = ptrs[k[1]];
+      var d = pinchDist();
+      var fx = ((a.x+c.x)/2 - b.left)/b.width, fy = ((a.y+c.y)/2 - b.top)/b.height;
+      if(pinchD>0) zoomAt(fx, fy, zoom*d/pinchD);
+      pinchD = d;
+    }
+  });
+  function ptrEnd(ev){
+    if(!ptrs[ev.pointerId]) return;
+    var single = (ptrCount()===1);
+    if(single && !moved && setupImg && ev.type==='pointerup'){
+      var s = sizes(), b = sc.getBoundingClientRect();
+      var fx = (ev.clientX-b.left)/b.width, fy = (ev.clientY-b.top)/b.height;
+      cur.pts.push({x:(vx + fx*s.W/zoom)/s.W, y:(vy + fy*s.H/zoom)/s.H});
+      $('setupInfo').textContent = cur.pts.length+' Stopfen gesetzt.';
+      redrawSetup();
+    }
+    delete ptrs[ev.pointerId]; pinchD = 0;
+  }
+  sc.addEventListener('pointerup', ptrEnd);
+  sc.addEventListener('pointercancel', ptrEnd);
+  $('btnZoomIn').onclick = function(){ if(setupImg) zoomAt(0.5,0.5,zoom*1.5); };
+  $('btnZoomOut').onclick = function(){ if(setupImg) zoomAt(0.5,0.5,zoom/1.5); };
+  $('btnUndo').onclick = function(){ if(!setupImg) return; cur.pts.pop(); redrawSetup(); $('setupInfo').textContent = cur.pts.length+' Stopfen gesetzt.'; };
+  $('btnClear').onclick = function(){ if(!setupImg) return; cur.pts=[]; redrawSetup(); $('setupInfo').textContent='Alle Punkte entfernt.'; };
+  [['rRange','r'],['oRange','zone']].forEach(function(x){
+    $(x[0]).oninput = function(){ cur[x[1]] = +this.value; syncSliders(); if(setupImg) redrawSetup(); };
+  });
+  $('btnSave').onclick = function(){
+    var n = $('profName').value.trim();
+    if(!n){ $('setupInfo').textContent='Bitte oben einen Namen eingeben.'; return; }
+    if(cur.pts.length<1){ $('setupInfo').textContent='Bitte mindestens einen Stopfen antippen.'; return; }
+    if(!setupImg){ $('setupInfo').textContent='Bitte zuerst ein Foto machen.'; return; }
+    var bad = (cur.learned||[]).filter(function(v){ return v===null; }).length;
+    if(bad){ $('setupInfo').textContent=bad+' Punkt(e) sind rot: dort wurde kein Stopfen erkannt. Genauer antippen oder die Stopfengröße anpassen.'; return; }
+    cur.v=6; cur.thumb=thumb(setupImg.canvas);
+    if(curName && curName!==n) delete store.profiles[curName];
+    store.profiles[n]=cur; store.last=n; saveStore();
+    setupImg=null; clearInterval(setupTimer); stopCam(); fillSelect(); show('home');
+  };
+  $('btnBack1').onclick = function(){ setupImg=null; clearInterval(setupTimer); stopCam(); show('home'); };
+
+  fillSelect();
+})();
+</script>
+</body>
+</html>
